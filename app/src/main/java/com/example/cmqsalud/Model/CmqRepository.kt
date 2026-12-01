@@ -2,9 +2,15 @@ package com.example.cmqsalud.Model
 
 import kotlinx.coroutines.flow.Flow
 
-class CmqRepository(private val dao: CmqDao) {
+class CmqRepository(
+    private val dao: CmqDao,
+    private val api: CmqApiService = RetrofitClient.apiService
+) {
 
     val todosLosDocumentos: Flow<List<DocumentoEntity>> = dao.obtenerTodosLosDocumentos()
+
+    // Consumo de servicio externo mediante Retrofit (GET)
+    suspend fun traerComunicadoExterno(): ComunicadoApi = api.obtenerComunicadoInstitucional()
 
     suspend fun insertarDocumento(doc: DocumentoEntity) = dao.insertarDocumento(doc)
     suspend fun actualizarDocumento(doc: DocumentoEntity) = dao.actualizarDocumento(doc)

@@ -5,8 +5,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.cmqsalud.Model.CmqDatabase
 import com.example.cmqsalud.Model.CmqRepository
+import com.example.cmqsalud.Model.ComunicadoApi
 import com.example.cmqsalud.Model.DocumentoEntity
 import com.example.cmqsalud.Model.Usuario
+import com.example.cmqsalud.Model.ValidadorCmq
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -16,6 +18,13 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+// Estados de la consulta externa Retrofit: Cargando -> Datos -> Error
+sealed interface ComunicadoUiState {
+    object Cargando : ComunicadoUiState
+    data class Datos(val comunicado: ComunicadoApi) : ComunicadoUiState
+    data class Error(val mensaje: String) : ComunicadoUiState
+}
 
 // Estado del Formulario de Registro de Funcionarios (Validado)
 data class RegistroUiState(
@@ -50,6 +59,10 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
     // Lista de documentos reactiva observada desde Room Database
     val listaDocumentos: StateFlow<List<DocumentoEntity>>
 
+    // Estado reactivo del servicio externo (Retrofit)
+    private val _comunicadoState = MutableStateFlow<ComunicadoUiState>(ComunicadoUiState.Cargando)
+    val comunicadoState: StateFlow<ComunicadoUiState> = _comunicadoState
+
     // Bitácora de trazabilidad y auditoría (Ciberseguridad - Caso CMQ)
     private val _bitacoraTrazabilidad = MutableStateFlow<List<String>>(
         listOf("[Sistema] Repositorio SQLite local inicializado con normativas de seguridad CMQ.")
@@ -67,6 +80,22 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         // Carga la semilla inicial de cuentas por defecto mediante corrutinas
         viewModelScope.launch {
             repository.inicializarDatosPorDefecto()
+        }
+        // Consulta el comunicado institucional desde la API externa
+        cargarComunicadoApi()
+    }
+
+    fun cargarComunicadoApi() {
+        viewModelScope.launch {
+            _comunicadoState.value = ComunicadoUiState.Cargando
+            try {
+                val respuesta = repository.traerComunicadoExterno()
+                _comunicadoState.value = ComunicadoUiState.Datos(respuesta)
+            } catch (e: Exception) {
+                _comunicadoState.value = ComunicadoUiState.Error(
+                    "No se pudo conectar al servidor institucional: ${e.localizedMessage ?: "Error de red"}"
+                )
+            }
         }
     }
 
@@ -109,21 +138,9 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         _bitacoraTrazabilidad.update { listOf(entrada) + it }
     }
 
-    private fun formatearRut(input: String): String {
-        val limpio = input.filter { it.isDigit() || it.equals('k', ignoreCase = true) }
-            .uppercase()
-            .take(9)
-
-        return if (limpio.length == 9) {
-            limpio.substring(0, 8) + "-" + limpio.last()
-        } else {
-            limpio
-        }
-    }
-
     // --- EVENTOS DE LOGIN ---
     fun onRutLoginChange(nuevoRut: String) {
-        _rutLogin.value = formatearRut(nuevoRut)
+        _rutLogin.value = ValidadorCmq.formatearRut(nuevoRut)
         _errorRutLogin.value = null
         if (_estadoLogin.value.startsWith("Error")) _estadoLogin.value = "Esperando"
     }
@@ -167,7 +184,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onRutRegistroChange(nuevoRut: String) {
-        _registroState.update { it.copy(rut = formatearRut(nuevoRut), errorRut = null) }
+        _registroState.update { it.copy(rut = ValidadorCmq.formatearRut(nuevoRut), errorRut = null) }
     }
 
     fun onContrasenaRegistroChange(nuevaPass: String) {
@@ -185,32 +202,10 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
     fun procesarRegistro() {
         val state = _registroState.value
 
-        var errNombre: String? = null
-        var errRut: String? = null
-        var errPass: String? = null
-        var errPol: String? = null
-
-        if (state.nombre.isBlank()) errNombre = "El nombre completo es obligatorio"
-
-        val regexRut = Regex("^[0-9]{8}-[0-9kK]$")
-        if (state.rut.isBlank()) {
-            errRut = "El RUT es obligatorio"
-        } else if (!regexRut.matches(state.rut.trim())) {
-            errRut = "Formato inválido. Ingrese los 9 dígitos (Ej: 12345678-9)"
-        }
-
-        val tieneEspecial = state.contrasena.any { !it.isLetterOrDigit() && !it.isWhitespace() }
-        if (state.contrasena.isBlank()) {
-            errPass = "La contraseña es obligatoria"
-        } else if (state.contrasena.length < 8) {
-            errPass = "Debe tener al menos 8 caracteres"
-        } else if (!state.contrasena.any { it.isUpperCase() }) {
-            errPass = "Debe incluir al menos una letra mayúscula"
-        } else if (!tieneEspecial) {
-            errPass = "Debe incluir al menos un carácter especial (*, @, #, ., -)"
-        }
-
-        if (!state.aceptaPoliticas) errPol = "Debe aceptar las políticas de confidencialidad"
+        val errNombre = if (state.nombre.isBlank()) "El nombre completo es obligatorio" else null
+        val errRut = ValidadorCmq.validarRut(state.rut)
+        val errPass = ValidadorCmq.validarContrasena(state.contrasena)
+        val errPol = if (!state.aceptaPoliticas) "Debe aceptar las políticas de confidencialidad" else null
 
         if (errNombre != null || errRut != null || errPass != null || errPol != null) {
             _registroState.update {
@@ -282,8 +277,9 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         val form = _docFormState.value
         val usuario = _usuarioActivo.value ?: return
 
-        if (form.titulo.isBlank() || form.titulo.trim().length < 5) {
-            _docFormState.update { it.copy(errorTitulo = "Especifique un título válido (mínimo 5 caracteres)") }
+        val errTitulo = ValidadorCmq.validarTituloDocumento(form.titulo)
+        if (errTitulo != null) {
+            _docFormState.update { it.copy(errorTitulo = errTitulo) }
             return
         }
         if (form.periodoHoras.isBlank()) {

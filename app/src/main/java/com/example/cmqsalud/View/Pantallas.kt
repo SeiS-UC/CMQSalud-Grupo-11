@@ -38,6 +38,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -63,6 +64,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -70,8 +72,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.cmqsalud.Model.DocumentoEntity
 import com.example.cmqsalud.Model.Usuario
+import com.example.cmqsalud.R
+import com.example.cmqsalud.ViewModel.ComunicadoUiState
 import com.example.cmqsalud.ViewModel.LoginViewModel
-import com.example.cmqsalud.R // Asegúrate de que este import coincida con el paquete de tu proyecto
 import kotlinx.coroutines.delay
 
 // --- PALETA DE COLORES VICHY ---
@@ -137,6 +140,95 @@ fun basicButton(text: String, onClick: () -> Unit) {
     }
 }
 
+// --- COMPONENTE DE INTEGRACIÓN EXTERNA (RETROFIT + STATEFLOW: CARGANDO / DATOS / ERROR) ---
+@Composable
+fun BannerComunicadoApi(viewModel: LoginViewModel) {
+    val estadoApi by viewModel.comunicadoState.collectAsState()
+
+    Surface(
+        color = VichyPrimary.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, VichyPrimary.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp)
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            when (val estado = estadoApi) {
+                is ComunicadoUiState.Cargando -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = VichyPrimary,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Cargando comunicado institucional...",
+                            fontSize = 12.sp,
+                            color = VichyDarkGray,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                is ComunicadoUiState.Datos -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "📢 Aviso Red CMQ (#${estado.comunicado.id})",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = VichyPrimary
+                        )
+                        Text(
+                            text = "↻ Actualizar",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = VichyPrimary,
+                            modifier = Modifier.clickable { viewModel.cargarComunicadoApi() }
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = estado.comunicado.title,
+                        fontSize = 12.sp,
+                        color = VichyBlackText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                is ComunicadoUiState.Error -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = estado.mensaje,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "↻ Reintentar",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = VichyPrimary,
+                            modifier = Modifier.clickable { viewModel.cargarComunicadoApi() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun LoginScreen(
     modifier: Modifier = Modifier,
@@ -177,7 +269,9 @@ fun LoginScreen(
             contentAlignment = Alignment.Center
         ) {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = VichyWhite),
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
@@ -187,16 +281,19 @@ fun LoginScreen(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // --- NUEVO LOGO EN LOGIN ---
+                    // --- LOGO EN LOGIN ---
                     Image(
                         painter = painterResource(id = R.drawable.logo_cmq),
                         contentDescription = "Logo CMQ Salud",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(160.dp)
-                            .padding(bottom = 16.dp)
+                            .height(145.dp)
+                            .padding(bottom = 12.dp)
                     )
+
+                    // --- ESTADO DE CONEXIÓN CON API EXTERNA (RETROFIT) ---
+                    BannerComunicadoApi(viewModel = viewModel)
 
                     if (mensajeConfirmacion.isNotEmpty()) {
                         Surface(
@@ -293,8 +390,7 @@ fun HomeScreen(
     var mostrarAnimacionGuardado by remember { mutableStateOf(false) }
     var fotoAmpliada by remember { mutableStateOf<Bitmap?>(null) }
     var documentoAEliminar by remember { mutableStateOf<DocumentoEntity?>(null) }
-// Para evitar pedir permiso y no declararlo en AndroidManifest, se usa el launcher de la app nativa de la camara
-    //del celular para capturar una foto y pasarla a bitmap, y pasa a guardarse en fotoTemporalFormulario de manera local
+
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
@@ -846,7 +942,7 @@ fun RegistroScreen(
                 }
 
                 if (!uiState.registroExitoso) {
-                    // --- NUEVO LOGO EN REGISTRO ---
+                    // --- LOGO EN REGISTRO ---
                     Image(
                         painter = painterResource(id = R.drawable.logo_cmq),
                         contentDescription = "Logo CMQ Salud",
@@ -896,6 +992,5 @@ fun RegistroScreen(
                 }
             }
         }
-
     }
 }
