@@ -293,7 +293,8 @@ fun HomeScreen(
     var mostrarAnimacionGuardado by remember { mutableStateOf(false) }
     var fotoAmpliada by remember { mutableStateOf<Bitmap?>(null) }
     var documentoAEliminar by remember { mutableStateOf<DocumentoEntity?>(null) }
-
+// Para evitar pedir permiso y no declararlo en AndroidManifest, se usa el launcher de la app nativa de la camara
+    //del celular para capturar una foto y pasarla a bitmap, y pasa a guardarse en fotoTemporalFormulario de manera local
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
